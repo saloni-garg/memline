@@ -2,6 +2,7 @@
 Mem0 does not have (temporal validity, history, profile, graph)."""
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -43,6 +44,43 @@ def test_v1_requires_key():
     c = TestClient(app)
     r = c.post("/v1/memories/search", json={"query": "anything"})
     assert r.status_code == 401
+
+
+def test_mcp_context_and_health_over_http_and_stdio():
+    email = "mcp-context@example.com"
+    headers = _account(email)
+    client = TestClient(app)
+    for scope, text in [("u1", "My office is in Austin."), ("u2", "My office is in Denver.")]:
+        response = client.post("/v1/memories", headers=headers, json={
+            "text": text, "user_id": scope, "infer": False})
+        assert response.status_code == 200
+
+    args = {"query": "office", "user_id": "u1", "max_tokens": 200}
+    expected = client.post("/v1/assemble_context", headers=headers, json=args).json()
+    health = client.get("/v1/memory_health", headers=headers, params={"user_id": "u1"}).json()
+    requests = [
+        {"id": 1, "method": "tools/list"},
+        {"id": 2, "method": "tools/call", "params": {"name": "assemble_context", "arguments": args}},
+        {"id": 3, "method": "tools/call", "params": {"name": "memory_health", "arguments": {"user_id": "u1"}}},
+    ]
+    for request in requests:
+        request["jsonrpc"] = "2.0"
+    hosted = [client.post("/mcp", headers=headers, json=r).json()["result"] for r in requests]
+    proc = subprocess.run([sys.executable, "-m", "app.mcp_server"],
+                          input="".join(json.dumps(r) + "\n" for r in requests),
+                          text=True, capture_output=True, check=True, timeout=30,
+                          env={**os.environ, "MEMLINE_USER": email})
+    local = [json.loads(line)["result"] for line in proc.stdout.splitlines()]
+    assert hosted == local
+    assert {"assemble_context", "memory_health"} <= {tool["name"] for tool in hosted[0]["tools"]}
+    context = json.loads(hosted[1]["content"][0]["text"])
+    assert context["context"] == expected["context"]
+    assert "Austin" in context["context"] and "Denver" not in context["context"]
+    assert context["max_tokens"] == 200 and context["tokens_estimated"] == expected["tokens_estimated"]
+    summary = json.loads(hosted[2]["content"][0]["text"])
+    assert summary["active_memories"] == 1
+    for field in ("grounded_pct", "stale", "contradictions"):
+        assert summary[field] == health[field]
 
 
 def test_v1_add_search_and_profile():

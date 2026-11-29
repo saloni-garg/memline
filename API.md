@@ -123,6 +123,20 @@ extractors produced it), and its `valid_from` / `valid_to` window.
   full event history that survives deletion of the memory itself.
 - **Transparent ranking.** Score components are returned, not hidden.
 
+## MCP tools
+
+The stdio server (`python -m app.mcp_server`, with `MEMLINE_USER` set to the account email)
+and hosted `POST /mcp` (Bearer API key) share the same tools. In addition to
+`recall_memory`, `propose_memory` and `forget_memory`, both expose:
+
+- `assemble_context` takes a required `query` and optional `user_id`, `agent_id`,
+  `app_id`, `run_id` and `max_tokens` (default 1500). Its JSON text result includes
+  the assembled context, estimated tokens, effective budget, confidence and omitted count.
+- `memory_health` takes an optional `user_id` and returns active, stale, contradictory,
+  superseded and unknown counts, plus the grounded share (`grounded_pct`).
+
+`user_id` selects an end user within the authenticated account. Proposals still enter the approval inbox.
+
 ## Honest limits
 
 - Extraction quality claims rest on a small synthetic benchmark so far;

@@ -6,6 +6,8 @@ memory directly:
 - propose_memory: suggest a new memory. It lands in the user's inbox for
   approval, never straight into the memory. That rule is the product.
 - forget_memory: archive a memory by id
+- assemble_context: assemble a budgeted context block for a task
+- memory_health: summarize the health of an end user's memories
 
 The user is identified by the MEMLINE_USER environment variable (their
 account email) in this local-first MVP. Hosted launch swaps this for an
@@ -20,6 +22,27 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.db import db, init_db, now, row_dict  # noqa: E402
 
 TOOLS = [
+    {
+        "name": "assemble_context",
+        "description": "Assemble validity-aware memory context for a task within an estimated token budget.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "user_id": {"type": "string", "description": "End user within the connected account"},
+                "agent_id": {"type": "string"},
+                "app_id": {"type": "string"},
+                "run_id": {"type": "string"},
+                "max_tokens": {"type": "integer", "default": 1500},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "memory_health",
+        "description": "Summarize grounded, stale and contradictory memories for an end user.",
+        "inputSchema": {"type": "object", "properties": {"user_id": {"type": "string"}}},
+    },
     {
         "name": "recall_memory",
         "description": "Recall what Memline knows about this user: identity, preferences, instructions, projects, people and facts. Call this before asking the user to repeat themselves.",
@@ -57,6 +80,22 @@ def _user_id() -> int:
 
 
 def call_tool(name: str, args: dict, user_id: int) -> str:
+    if name == "assemble_context":
+        from app.devapi import AssembleIn, assemble_context
+        result = assemble_context(AssembleIn(**args), user={"id": user_id})
+        return json.dumps({
+            "context": result["context"],
+            "tokens_estimated": result["tokens_estimated"],
+            "max_tokens": result["max_tokens"],
+            "confidence": result["confidence"],
+            "omitted_count": len(result["omitted_understandings"]),
+        })
+    if name == "memory_health":
+        from app.devapi import memory_health
+        result = memory_health(user_id=args.get("user_id", ""), user={"id": user_id})
+        return json.dumps({key: result[key] for key in (
+            "active_memories", "grounded_pct", "stale", "contradictions", "superseded", "unknowns"
+        )})
     if name == "recall_memory":
         query = (args.get("query") or "").strip()
         sql = "SELECT * FROM memories WHERE user_id = ? AND status = 'active'"
